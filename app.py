@@ -8,6 +8,7 @@ import os
 import re
 import zipfile
 import tempfile
+import subprocess
 import streamlit as st
 import yt_dlp
 
@@ -281,13 +282,41 @@ MAPA_QUALIDADE = {
 }
 
 # ----------------------------------------------------------------------------
+# OPÇÕES EXTRAS
+# ----------------------------------------------------------------------------
+limpar_metadados_download = st.checkbox(
+    "🧹 Remover metadados dos vídeos baixados (data, GPS, dispositivo, autor)",
+    value=True,
+)
+
+# ----------------------------------------------------------------------------
 # BOTÃO / DOWNLOAD
 # ----------------------------------------------------------------------------
 st.markdown('<div style="margin-top:1.4rem;"></div>', unsafe_allow_html=True)
 iniciar = st.button("⬇  Baixar Agora")
 
 
-def baixar_todos(links, pasta_destino, formato, barra_progresso, texto_status):
+def remover_metadados(caminho_video: str) -> bool:
+    """Remove metadados (data de criação, GPS, dispositivo, autor etc.) do vídeo.
+    Reescreve o arquivo no lugar, sem recodificar (rápido)."""
+    caminho_tmp = caminho_video + ".limpo.mp4"
+    comando = [
+        "ffmpeg", "-y", "-i", caminho_video,
+        "-map_metadata", "-1",       # remove metadados globais
+        "-map_metadata:s", "-1",     # remove metadados de cada stream (áudio/vídeo)
+        "-c", "copy",                # copia sem recodificar = rápido e sem perda
+        caminho_tmp,
+    ]
+    resultado = subprocess.run(comando, capture_output=True)
+    if resultado.returncode == 0 and os.path.exists(caminho_tmp):
+        os.replace(caminho_tmp, caminho_video)
+        return True
+    if os.path.exists(caminho_tmp):
+        os.remove(caminho_tmp)
+    return False
+
+
+def baixar_todos(links, pasta_destino, formato, barra_progresso, texto_status, limpar_metadados=False):
     opcoes = {
         "outtmpl": os.path.join(pasta_destino, "%(title).80s.%(ext)s"),
         "format": formato,
@@ -308,6 +337,19 @@ def baixar_todos(links, pasta_destino, formato, barra_progresso, texto_status):
             )
             try:
                 info = ydl.extract_info(link, download=True)
+                caminho_arquivo = ydl.prepare_filename(info)
+                # o merge sempre gera .mp4 quando há junção de vídeo+áudio
+                caminho_mp4 = os.path.splitext(caminho_arquivo)[0] + ".mp4"
+                caminho_final = caminho_mp4 if os.path.exists(caminho_mp4) else caminho_arquivo
+
+                if limpar_metadados and os.path.exists(caminho_final):
+                    texto_status.markdown(
+                        f"<div style='color:var(--muted); font-family: JetBrains Mono, monospace; font-size:0.82rem;'>"
+                        f"Limpando metadados {i} de {total}...</div>",
+                        unsafe_allow_html=True,
+                    )
+                    remover_metadados(caminho_final)
+
                 resultados.append((link, info.get("title", "vídeo"), True, None))
             except Exception as e:
                 resultados.append((link, None, False, str(e)))
@@ -324,7 +366,8 @@ if iniciar:
 
         with tempfile.TemporaryDirectory() as pasta_tmp:
             resultados = baixar_todos(
-                linhas, pasta_tmp, MAPA_QUALIDADE[qualidade], barra_progresso, texto_status
+                linhas, pasta_tmp, MAPA_QUALIDADE[qualidade], barra_progresso, texto_status,
+                limpar_metadados=limpar_metadados_download,
             )
             texto_status.empty()
 
@@ -363,6 +406,85 @@ if iniciar:
                         file_name="videos.zip",
                         mime="application/zip",
                     )
+
+# ----------------------------------------------------------------------------
+# LIMPAR METADADOS DE VÍDEOS PRÓPRIOS
+# ----------------------------------------------------------------------------
+st.markdown('<div class="section-label" style="margin-top:2.6rem;">Limpar Metadados de Vídeos Seus</div>', unsafe_allow_html=True)
+st.markdown(
+    '<p style="color:var(--muted); font-size:0.9rem; margin-top:-0.4rem;">'
+    'Já tem os vídeos editados no seu PC? Envie aqui pra remover data, GPS, dispositivo e autor '
+    'antes de postar.</p>',
+    unsafe_allow_html=True,
+)
+
+arquivos_video = st.file_uploader(
+    "Envie um ou mais vídeos",
+    type=["mp4", "mov", "mkv", "avi", "webm"],
+    accept_multiple_files=True,
+    label_visibility="collapsed",
+    key="upload_limpeza",
+)
+
+limpar_agora = st.button("🧹  Limpar Metadados", key="btn_limpar")
+
+if limpar_agora:
+    if not arquivos_video:
+        st.error("Envie pelo menos um vídeo antes de continuar.")
+    else:
+        barra_limpeza = st.progress(0)
+        status_limpeza = st.empty()
+        total = len(arquivos_video)
+
+        with tempfile.TemporaryDirectory() as pasta_tmp2:
+            caminhos_limpos = []
+            for i, arquivo in enumerate(arquivos_video, start=1):
+                status_limpeza.markdown(
+                    f"<div style='color:var(--muted); font-family: JetBrains Mono, monospace; font-size:0.82rem;'>"
+                    f"Limpando {i} de {total}: {arquivo.name}</div>",
+                    unsafe_allow_html=True,
+                )
+                caminho_local = os.path.join(pasta_tmp2, arquivo.name)
+                with open(caminho_local, "wb") as f:
+                    f.write(arquivo.getbuffer())
+
+                ok = remover_metadados(caminho_local)
+                if ok:
+                    caminhos_limpos.append(caminho_local)
+                    st.markdown(
+                        f'<div class="result-row result-ok">✅ <span class="result-title">{arquivo.name}</span></div>',
+                        unsafe_allow_html=True,
+                    )
+                else:
+                    st.markdown(
+                        f'<div class="result-row result-fail">❌ <span class="result-error">{arquivo.name} — não foi possível processar (formato pode não ser suportado)</span></div>',
+                        unsafe_allow_html=True,
+                    )
+                barra_limpeza.progress(i / total)
+
+            status_limpeza.empty()
+
+            if caminhos_limpos:
+                if len(caminhos_limpos) == 1:
+                    with open(caminhos_limpos[0], "rb") as f:
+                        st.download_button(
+                            "📦  Baixar Vídeo Limpo",
+                            data=f.read(),
+                            file_name=os.path.basename(caminhos_limpos[0]),
+                            mime="video/mp4",
+                        )
+                else:
+                    caminho_zip2 = os.path.join(pasta_tmp2, "videos_sem_metadados.zip")
+                    with zipfile.ZipFile(caminho_zip2, "w") as zipf:
+                        for caminho in caminhos_limpos:
+                            zipf.write(caminho, arcname=os.path.basename(caminho))
+                    with open(caminho_zip2, "rb") as f:
+                        st.download_button(
+                            "📦  Baixar Todos Limpos (.zip)",
+                            data=f.read(),
+                            file_name="videos_sem_metadados.zip",
+                            mime="application/zip",
+                        )
 
 # ----------------------------------------------------------------------------
 # RODAPÉ / AVISO LEGAL
