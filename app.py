@@ -2,6 +2,8 @@
 Puxa Vídeo — Baixador de Vídeo com design próprio
 ----------------------------------------------------
 Cole vários links, escolha a qualidade, puxe os vídeos pra fora da rede.
+Layout wide em duas colunas: baixador à esquerda, opções e limpeza de
+metadados à direita.
 """
 
 import os
@@ -12,7 +14,7 @@ import subprocess
 import streamlit as st
 import yt_dlp
 
-st.set_page_config(page_title="Puxa Vídeo", page_icon="📥", layout="centered")
+st.set_page_config(page_title="Puxa Vídeo", page_icon="📥", layout="wide")
 
 # ----------------------------------------------------------------------------
 # CSS — identidade visual
@@ -37,8 +39,8 @@ st.markdown("""
 
 .stApp {
     background:
-        radial-gradient(circle at 15% 0%, rgba(139, 92, 246, 0.12), transparent 40%),
-        radial-gradient(circle at 85% 15%, rgba(34, 211, 238, 0.10), transparent 40%),
+        radial-gradient(circle at 10% 0%, rgba(139, 92, 246, 0.12), transparent 40%),
+        radial-gradient(circle at 90% 10%, rgba(34, 211, 238, 0.10), transparent 40%),
         var(--bg);
     font-family: 'Inter', sans-serif;
     color: var(--text);
@@ -47,10 +49,16 @@ st.markdown("""
 /* esconde chrome padrão do streamlit */
 #MainMenu, footer, header {visibility: hidden;}
 
+/* limita a largura máxima pra não esticar demais em telas enormes */
+.block-container {
+    max-width: 1180px;
+    padding-top: 1.5rem;
+}
+
 /* ---------- HERO ---------- */
 .hero {
     text-align: center;
-    padding: 2.2rem 1rem 1.6rem 1rem;
+    padding: 1.4rem 1rem 1.2rem 1rem;
 }
 .hero-badge {
     display: inline-block;
@@ -88,7 +96,7 @@ st.markdown("""
     justify-content: center;
     gap: 0.5rem;
     flex-wrap: wrap;
-    margin: 1.4rem 0 0.4rem 0;
+    margin: 1.2rem 0 0.6rem 0;
 }
 .platform-chip {
     font-family: 'JetBrains Mono', monospace;
@@ -100,25 +108,52 @@ st.markdown("""
     border-radius: 8px;
 }
 
+/* ---------- CARDS (colunas) ---------- */
+div[data-testid="stVerticalBlockBorderWrapper"] {
+    background: var(--surface) !important;
+    border: 1.5px solid var(--border) !important;
+    border-radius: 18px !important;
+    padding: 0.4rem !important;
+}
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.card-primary) {
+    border-color: rgba(139, 92, 246, 0.35) !important;
+}
+
+.card-title {
+    font-family: 'Sora', sans-serif;
+    font-weight: 700;
+    font-size: 1.15rem;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.2rem;
+}
+.card-subtitle {
+    color: var(--muted);
+    font-size: 0.86rem;
+    margin-bottom: 1rem;
+}
+
 /* ---------- SECTION LABELS ---------- */
 .section-label {
     font-family: 'Sora', sans-serif;
     font-weight: 700;
-    font-size: 0.85rem;
+    font-size: 0.8rem;
     letter-spacing: 0.03em;
     text-transform: uppercase;
     color: var(--muted);
-    margin: 1.6rem 0 0.5rem 2px;
+    margin: 1.2rem 0 0.5rem 2px;
 }
 
 /* ---------- TEXTAREA ---------- */
 .stTextArea textarea {
-    background: var(--surface) !important;
+    background: var(--surface-2) !important;
     border: 1.5px solid var(--border) !important;
     border-radius: 14px !important;
     color: var(--text) !important;
     font-family: 'JetBrains Mono', monospace !important;
-    font-size: 0.88rem !important;
+    font-size: 0.86rem !important;
     padding: 1rem !important;
 }
 .stTextArea textarea:focus {
@@ -126,15 +161,15 @@ st.markdown("""
     box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.15) !important;
 }
 
-/* ---------- QUALITY PILLS (radio horizontal) ---------- */
+/* ---------- QUALITY PILLS (radio) ---------- */
 div[role="radiogroup"] {
-    gap: 0.6rem;
+    gap: 0.5rem;
 }
 div[role="radiogroup"] label {
-    background: var(--surface);
+    background: var(--surface-2);
     border: 1.5px solid var(--border);
     border-radius: 12px;
-    padding: 0.55rem 1rem !important;
+    padding: 0.5rem 0.9rem !important;
     transition: all 0.15s ease;
 }
 div[role="radiogroup"] label:hover {
@@ -142,20 +177,28 @@ div[role="radiogroup"] label:hover {
 }
 div[role="radiogroup"] label:has(input:checked) {
     border-color: var(--grad-end);
-    background: linear-gradient(135deg, rgba(139,92,246,0.15), rgba(34,211,238,0.15));
+    background: linear-gradient(135deg, rgba(139,92,246,0.18), rgba(34,211,238,0.18));
 }
 
-/* ---------- CTA BUTTON ---------- */
+/* ---------- CHECKBOX ---------- */
+.stCheckbox {
+    background: var(--surface-2);
+    border: 1.5px solid var(--border);
+    border-radius: 12px;
+    padding: 0.6rem 0.9rem;
+}
+
+/* ---------- CTA BUTTON (primário, gradiente) ---------- */
 .stButton > button {
     width: 100%;
     background: linear-gradient(135deg, var(--grad-start), var(--grad-end));
     color: #0B0D12;
     font-family: 'Sora', sans-serif;
     font-weight: 700;
-    font-size: 1.02rem;
+    font-size: 1rem;
     border: none;
     border-radius: 14px;
-    padding: 0.85rem 1rem;
+    padding: 0.8rem 1rem;
     transition: transform 0.15s ease, box-shadow 0.15s ease;
     box-shadow: 0 8px 24px rgba(139, 92, 246, 0.25);
 }
@@ -176,7 +219,7 @@ div[role="radiogroup"] label:has(input:checked) {
     font-family: 'Sora', sans-serif;
     font-weight: 700;
     border-radius: 14px;
-    padding: 0.8rem 1rem;
+    padding: 0.75rem 1rem;
 }
 
 /* ---------- PROGRESS BAR ---------- */
@@ -189,17 +232,17 @@ div[role="radiogroup"] label:has(input:checked) {
     display: flex;
     align-items: center;
     gap: 0.6rem;
-    background: var(--surface);
+    background: var(--surface-2);
     border: 1px solid var(--border);
     border-radius: 10px;
-    padding: 0.6rem 0.9rem;
-    margin-bottom: 0.4rem;
-    font-size: 0.88rem;
+    padding: 0.55rem 0.85rem;
+    margin-bottom: 0.35rem;
+    font-size: 0.85rem;
 }
 .result-ok { border-left: 3px solid var(--success); }
 .result-fail { border-left: 3px solid var(--error); }
 .result-title { color: var(--text); }
-.result-error { color: var(--muted); font-family: 'JetBrains Mono', monospace; font-size: 0.78rem; }
+.result-error { color: var(--muted); font-family: 'JetBrains Mono', monospace; font-size: 0.76rem; }
 
 /* ---------- FOOTER LEGAL ---------- */
 .legal-strip {
@@ -231,70 +274,8 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ----------------------------------------------------------------------------
-# ENTRADA DE LINKS
+# FUNÇÕES
 # ----------------------------------------------------------------------------
-st.markdown('<div class="section-label">Links</div>', unsafe_allow_html=True)
-
-links_texto = st.text_area(
-    "Links",
-    height=170,
-    placeholder="Cole os links aqui (um por linha) – Suporta Instagram, TikTok, YouTube, Twitter/X e mais.",
-    label_visibility="collapsed",
-)
-
-arquivo_txt = st.file_uploader("Ou envie um arquivo .txt com os links (um por linha)", type=["txt"])
-
-# validação em tempo real
-PADRAO_URL = re.compile(r"^https?://[^\s]+$")
-linhas = [l.strip() for l in links_texto.splitlines() if l.strip()]
-if arquivo_txt is not None:
-    conteudo = arquivo_txt.read().decode("utf-8", errors="ignore")
-    linhas += [l.strip() for l in conteudo.splitlines() if l.strip()]
-
-if linhas:
-    validos = sum(1 for l in linhas if PADRAO_URL.match(l))
-    invalidos = len(linhas) - validos
-    cor = "var(--success)" if invalidos == 0 else "var(--warning)"
-    st.markdown(
-        f"<div style='color:{cor}; font-family: JetBrains Mono, monospace; font-size:0.82rem; margin-top:-0.5rem;'>"
-        f"{validos} link(s) válido(s)" + (f" · {invalidos} parecem inválido(s)" if invalidos else "") +
-        "</div>",
-        unsafe_allow_html=True,
-    )
-
-# ----------------------------------------------------------------------------
-# QUALIDADE
-# ----------------------------------------------------------------------------
-st.markdown('<div class="section-label">Qualidade</div>', unsafe_allow_html=True)
-
-qualidade = st.radio(
-    "Qualidade",
-    ["Melhor disponível", "Full HD (1080p)", "HD (720p)", "Rápida (480p)"],
-    horizontal=True,
-    label_visibility="collapsed",
-)
-
-MAPA_QUALIDADE = {
-    "Melhor disponível": "bestvideo+bestaudio/best",
-    "Full HD (1080p)": "bestvideo[height<=1080]+bestaudio/best[height<=1080]",
-    "HD (720p)": "bestvideo[height<=720]+bestaudio/best[height<=720]",
-    "Rápida (480p)": "bestvideo[height<=480]+bestaudio/best[height<=480]",
-}
-
-# ----------------------------------------------------------------------------
-# OPÇÕES EXTRAS
-# ----------------------------------------------------------------------------
-limpar_metadados_download = st.checkbox(
-    "🧹 Remover metadados dos vídeos baixados (data, GPS, dispositivo, autor)",
-    value=True,
-)
-
-# ----------------------------------------------------------------------------
-# BOTÃO / DOWNLOAD
-# ----------------------------------------------------------------------------
-st.markdown('<div style="margin-top:1.4rem;"></div>', unsafe_allow_html=True)
-iniciar = st.button("⬇  Baixar Agora")
-
 
 def remover_metadados(caminho_video: str) -> bool:
     """Remove metadados (data de criação, GPS, dispositivo, autor etc.) do vídeo.
@@ -302,9 +283,9 @@ def remover_metadados(caminho_video: str) -> bool:
     caminho_tmp = caminho_video + ".limpo.mp4"
     comando = [
         "ffmpeg", "-y", "-i", caminho_video,
-        "-map_metadata", "-1",       # remove metadados globais
-        "-map_metadata:s", "-1",     # remove metadados de cada stream (áudio/vídeo)
-        "-c", "copy",                # copia sem recodificar = rápido e sem perda
+        "-map_metadata", "-1",
+        "-map_metadata:s", "-1",
+        "-c", "copy",
         caminho_tmp,
     ]
     resultado = subprocess.run(comando, capture_output=True)
@@ -331,20 +312,19 @@ def baixar_todos(links, pasta_destino, formato, barra_progresso, texto_status, l
     with yt_dlp.YoutubeDL(opcoes) as ydl:
         for i, link in enumerate(links, start=1):
             texto_status.markdown(
-                f"<div style='color:var(--muted); font-family: JetBrains Mono, monospace; font-size:0.82rem;'>"
+                f"<div style='color:var(--muted); font-family: JetBrains Mono, monospace; font-size:0.8rem;'>"
                 f"Baixando {i} de {total}...</div>",
                 unsafe_allow_html=True,
             )
             try:
                 info = ydl.extract_info(link, download=True)
                 caminho_arquivo = ydl.prepare_filename(info)
-                # o merge sempre gera .mp4 quando há junção de vídeo+áudio
                 caminho_mp4 = os.path.splitext(caminho_arquivo)[0] + ".mp4"
                 caminho_final = caminho_mp4 if os.path.exists(caminho_mp4) else caminho_arquivo
 
                 if limpar_metadados and os.path.exists(caminho_final):
                     texto_status.markdown(
-                        f"<div style='color:var(--muted); font-family: JetBrains Mono, monospace; font-size:0.82rem;'>"
+                        f"<div style='color:var(--muted); font-family: JetBrains Mono, monospace; font-size:0.8rem;'>"
                         f"Limpando metadados {i} de {total}...</div>",
                         unsafe_allow_html=True,
                     )
@@ -357,10 +337,110 @@ def baixar_todos(links, pasta_destino, formato, barra_progresso, texto_status, l
     return resultados
 
 
+# ----------------------------------------------------------------------------
+# LAYOUT PRINCIPAL — DUAS COLUNAS
+# ----------------------------------------------------------------------------
+col_esquerda, col_direita = st.columns([1.4, 1], gap="large")
+
+# ============================== COLUNA ESQUERDA ==============================
+with col_esquerda:
+    with st.container(border=True):
+        st.markdown('<div class="card-primary"></div>', unsafe_allow_html=True)
+        st.markdown('<div class="card-title">🔗 Cole os links</div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="card-subtitle">Um link por linha. Aceita Instagram, TikTok, YouTube, '
+            'Twitter/X e outros.</div>',
+            unsafe_allow_html=True,
+        )
+
+        links_texto = st.text_area(
+            "Links",
+            height=220,
+            placeholder="https://www.instagram.com/reel/xxxxxx/\nhttps://www.instagram.com/p/xxxxxx/",
+            label_visibility="collapsed",
+        )
+
+        arquivo_txt = st.file_uploader(
+            "Ou envie um arquivo .txt com os links (um por linha)", type=["txt"]
+        )
+
+        PADRAO_URL = re.compile(r"^https?://[^\s]+$")
+        linhas = [l.strip() for l in links_texto.splitlines() if l.strip()]
+        if arquivo_txt is not None:
+            conteudo = arquivo_txt.read().decode("utf-8", errors="ignore")
+            linhas += [l.strip() for l in conteudo.splitlines() if l.strip()]
+
+        if linhas:
+            validos = sum(1 for l in linhas if PADRAO_URL.match(l))
+            invalidos = len(linhas) - validos
+            cor = "var(--success)" if invalidos == 0 else "var(--warning)"
+            st.markdown(
+                f"<div style='color:{cor}; font-family: JetBrains Mono, monospace; font-size:0.8rem; margin-top:-0.4rem;'>"
+                f"{validos} link(s) válido(s)" + (f" · {invalidos} parecem inválido(s)" if invalidos else "") +
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
+        st.markdown('<div style="margin-top:1.2rem;"></div>', unsafe_allow_html=True)
+        iniciar = st.button("⬇  Baixar Agora")
+
+# ============================== COLUNA DIREITA ==============================
+with col_direita:
+    with st.container(border=True):
+        st.markdown('<div class="card-title">⚙️ Opções</div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="card-subtitle">Escolha a qualidade e se quer limpar os metadados '
+            'automaticamente.</div>',
+            unsafe_allow_html=True,
+        )
+
+        qualidade = st.radio(
+            "Qualidade",
+            ["Melhor disponível", "Full HD (1080p)", "HD (720p)", "Rápida (480p)"],
+            label_visibility="collapsed",
+        )
+
+        MAPA_QUALIDADE = {
+            "Melhor disponível": "bestvideo+bestaudio/best",
+            "Full HD (1080p)": "bestvideo[height<=1080]+bestaudio/best[height<=1080]",
+            "HD (720p)": "bestvideo[height<=720]+bestaudio/best[height<=720]",
+            "Rápida (480p)": "bestvideo[height<=480]+bestaudio/best[height<=480]",
+        }
+
+        st.markdown('<div style="margin-top:0.6rem;"></div>', unsafe_allow_html=True)
+        limpar_metadados_download = st.checkbox(
+            "🧹 Remover metadados dos vídeos baixados",
+            value=True,
+        )
+
+    st.markdown('<div style="margin-top:1rem;"></div>', unsafe_allow_html=True)
+
+    with st.container(border=True):
+        st.markdown('<div class="card-title">🧹 Vídeos que você já tem</div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="card-subtitle">Envie vídeos editados no seu PC pra limpar os '
+            'metadados antes de postar.</div>',
+            unsafe_allow_html=True,
+        )
+
+        arquivos_video = st.file_uploader(
+            "Envie um ou mais vídeos",
+            type=["mp4", "mov", "mkv", "avi", "webm"],
+            accept_multiple_files=True,
+            label_visibility="collapsed",
+            key="upload_limpeza",
+        )
+
+        limpar_agora = st.button("🧹  Limpar Metadados", key="btn_limpar")
+
+# ----------------------------------------------------------------------------
+# RESULTADO — DOWNLOAD DE LINKS
+# ----------------------------------------------------------------------------
 if iniciar:
     if not linhas:
         st.error("Cole pelo menos um link antes de continuar.")
     else:
+        st.markdown('<div class="section-label">Baixando</div>', unsafe_allow_html=True)
         barra_progresso = st.progress(0)
         texto_status = st.empty()
 
@@ -372,14 +452,12 @@ if iniciar:
             texto_status.empty()
 
             sucesso = [r for r in resultados if r[2]]
-            falha = [r for r in resultados if not r[2]]
 
             if sucesso:
                 st.success(f"✅ {len(sucesso)} de {len(linhas)} vídeo(s) baixado(s) com sucesso.")
             else:
                 st.error("Nenhum vídeo pôde ser baixado. Veja os detalhes abaixo.")
 
-            st.markdown('<div class="section-label">Resultado</div>', unsafe_allow_html=True)
             for link, titulo, ok, erro in resultados:
                 if ok:
                     st.markdown(
@@ -408,30 +486,13 @@ if iniciar:
                     )
 
 # ----------------------------------------------------------------------------
-# LIMPAR METADADOS DE VÍDEOS PRÓPRIOS
+# RESULTADO — LIMPEZA DE METADADOS DE VÍDEOS PRÓPRIOS
 # ----------------------------------------------------------------------------
-st.markdown('<div class="section-label" style="margin-top:2.6rem;">Limpar Metadados de Vídeos Seus</div>', unsafe_allow_html=True)
-st.markdown(
-    '<p style="color:var(--muted); font-size:0.9rem; margin-top:-0.4rem;">'
-    'Já tem os vídeos editados no seu PC? Envie aqui pra remover data, GPS, dispositivo e autor '
-    'antes de postar.</p>',
-    unsafe_allow_html=True,
-)
-
-arquivos_video = st.file_uploader(
-    "Envie um ou mais vídeos",
-    type=["mp4", "mov", "mkv", "avi", "webm"],
-    accept_multiple_files=True,
-    label_visibility="collapsed",
-    key="upload_limpeza",
-)
-
-limpar_agora = st.button("🧹  Limpar Metadados", key="btn_limpar")
-
 if limpar_agora:
     if not arquivos_video:
         st.error("Envie pelo menos um vídeo antes de continuar.")
     else:
+        st.markdown('<div class="section-label">Limpando Metadados</div>', unsafe_allow_html=True)
         barra_limpeza = st.progress(0)
         status_limpeza = st.empty()
         total = len(arquivos_video)
@@ -440,7 +501,7 @@ if limpar_agora:
             caminhos_limpos = []
             for i, arquivo in enumerate(arquivos_video, start=1):
                 status_limpeza.markdown(
-                    f"<div style='color:var(--muted); font-family: JetBrains Mono, monospace; font-size:0.82rem;'>"
+                    f"<div style='color:var(--muted); font-family: JetBrains Mono, monospace; font-size:0.8rem;'>"
                     f"Limpando {i} de {total}: {arquivo.name}</div>",
                     unsafe_allow_html=True,
                 )
@@ -457,7 +518,7 @@ if limpar_agora:
                     )
                 else:
                     st.markdown(
-                        f'<div class="result-row result-fail">❌ <span class="result-error">{arquivo.name} — não foi possível processar (formato pode não ser suportado)</span></div>',
+                        f'<div class="result-row result-fail">❌ <span class="result-error">{arquivo.name} — não foi possível processar</span></div>',
                         unsafe_allow_html=True,
                     )
                 barra_limpeza.progress(i / total)
