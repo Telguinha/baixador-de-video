@@ -1,9 +1,10 @@
 """
-Puxa Vídeo — Baixador + Encaixe em Template
-----------------------------------------------------
+Puxa Vídeo — Baixador + Encaixe em Template com Texto
+----------------------------------------------------------
 Aba 1: cola links, baixa e opcionalmente limpa metadados.
-Aba 2: sobe um template com área de green screen, sobe vídeo(s),
-       ajusta velocidade/cor e encaixa tudo dentro do template.
+Aba 2: sobe um template, arrasta o vídeo e o texto de destaque
+       direto em cima de uma prévia visual, ajusta velocidade/cor,
+       e gera o vídeo final encaixado.
 """
 
 import os
@@ -14,9 +15,13 @@ import subprocess
 import numpy as np
 import streamlit as st
 import yt_dlp
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
+from streamlit_drawable_canvas import st_canvas
 
 st.set_page_config(page_title="Puxa Vídeo", page_icon="📥", layout="wide")
+
+DIRETORIO_APP = os.path.dirname(os.path.abspath(__file__))
+FONTE_PADRAO = os.path.join(DIRETORIO_APP, "Montserrat-ExtraBold.ttf")
 
 # ----------------------------------------------------------------------------
 # CSS — identidade visual
@@ -130,6 +135,10 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 }
 .card-subtitle { color: var(--muted); font-size: 0.85rem; margin-bottom: 1rem; }
 
+.legend-row { display: flex; gap: 1rem; margin: -0.4rem 0 0.8rem 0; }
+.legend-item { display: flex; align-items: center; gap: 0.35rem; font-size: 0.78rem; color: var(--muted); font-family: 'JetBrains Mono', monospace; }
+.legend-dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
 .section-label {
     font-family: 'Sora', sans-serif;
     font-weight: 700;
@@ -141,16 +150,16 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 }
 
 /* ---------- TEXTAREA ---------- */
-.stTextArea textarea {
+.stTextArea textarea, .stTextInput input {
     background: var(--surface-2) !important;
     border: 1.5px solid var(--border) !important;
     border-radius: 14px !important;
     color: var(--text) !important;
     font-family: 'JetBrains Mono', monospace !important;
     font-size: 0.86rem !important;
-    padding: 1rem !important;
+    padding: 0.9rem 1rem !important;
 }
-.stTextArea textarea:focus {
+.stTextArea textarea:focus, .stTextInput input:focus {
     border-color: var(--grad-end) !important;
     box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.15) !important;
 }
@@ -281,7 +290,7 @@ def remover_metadados(caminho_video: str) -> bool:
 
 def baixar_todos(links, pasta_destino, formato, barra_progresso, texto_status, limpar_metadados=False):
     opcoes = {
-        "outtmpl": os.path.join(pasta_destino, "%(title).80s.%(ext)s"),
+        "outtmpl": os.path.join(pasta_destino, "%(title).60s [%(id)s].%(ext)s"),
         "format": formato,
         "merge_output_format": "mp4",
         "noplaylist": True,
@@ -321,22 +330,11 @@ def detectar_zona_verde(caminho_imagem):
         return None
     x0, x1 = int(xs.min()), int(xs.max())
     y0, y1 = int(ys.min()), int(ys.max())
-    largura = x1 - x0
-    altura = y1 - y0
-    # garante dimensões pares (necessário pra codecs de vídeo)
+    largura = max(x1 - x0, 2)
+    altura = max(y1 - y0, 2)
     largura -= largura % 2
     altura -= altura % 2
-    return {"x": x0, "y": y0, "w": largura, "h": altura, "img_w": img.width, "img_h": img.height}
-
-
-def gerar_preview_zona(caminho_imagem, zona):
-    img = Image.open(caminho_imagem).convert("RGB")
-    draw = ImageDraw.Draw(img)
-    draw.rectangle(
-        [zona["x"], zona["y"], zona["x"] + zona["w"], zona["y"] + zona["h"]],
-        outline=(255, 60, 60), width=6,
-    )
-    return img
+    return {"x": x0, "y": y0, "w": largura, "h": altura}
 
 
 def tem_audio(caminho_video: str) -> bool:
@@ -348,35 +346,111 @@ def tem_audio(caminho_video: str) -> bool:
     return bool(resultado.stdout.strip())
 
 
-def aplicar_template(caminho_video, caminho_template, zona, velocidade, brilho, contraste,
-                      saturacao, espelhar, caminho_saida):
-    zw, zh, zx, zy = zona["w"], zona["h"], zona["x"], zona["y"]
+def extrair_primeiro_frame(caminho_video):
+    caminho_frame = caminho_video + "_frame.jpg"
+    comando = ["ffmpeg", "-y", "-i", caminho_video, "-frames:v", "1", "-q:v", "2", caminho_frame]
+    resultado = subprocess.run(comando, capture_output=True)
+    if resultado.returncode == 0 and os.path.exists(caminho_frame):
+        return Image.open(caminho_frame).convert("RGB")
+    return None
 
-    filtro_video = "[1:v]"
+
+def caminho_para_ffmpeg(caminho: str) -> str:
+    caminho = caminho.replace("\\", "/")
+    caminho = caminho.replace(":", "\\:")
+    return caminho
+
+
+def escapar_texto_ffmpeg(texto: str) -> str:
+    texto = texto.replace("\\", "\\\\")
+    texto = texto.replace(":", "\\:")
+    texto = texto.replace("'", "\u2019")
+    texto = texto.replace("%", "\\%")
+    return texto
+
+
+def compor_preview(template_img, frame_img, video_rect, texto_config):
+    """Gera uma imagem estática (template + frame do vídeo + texto) pra usar como
+    fundo do canvas interativo e dar uma ideia visual de como vai ficar."""
+    canvas_img = template_img.copy().convert("RGB")
+
+    if frame_img is not None and video_rect:
+        zw, zh = max(int(video_rect["w"]), 2), max(int(video_rect["h"]), 2)
+        fw, fh = frame_img.size
+        escala = max(zw / fw, zh / fh)
+        novo_w, novo_h = max(int(fw * escala), 1), max(int(fh * escala), 1)
+        frame_redim = frame_img.resize((novo_w, novo_h))
+        left = max((novo_w - zw) // 2, 0)
+        top = max((novo_h - zh) // 2, 0)
+        frame_cortado = frame_redim.crop((left, top, left + zw, top + zh))
+        canvas_img.paste(frame_cortado, (int(video_rect["x"]), int(video_rect["y"])))
+
+    if texto_config and texto_config.get("habilitado") and texto_config.get("texto", "").strip():
+        draw = ImageDraw.Draw(canvas_img)
+        try:
+            fonte = ImageFont.truetype(FONTE_PADRAO, texto_config["tamanho"])
+        except Exception:
+            fonte = ImageFont.load_default()
+        tx, ty = int(texto_config["x"]), int(texto_config["y"])
+        if texto_config.get("contorno"):
+            cor_borda = texto_config["cor_contorno"]
+            for dx in (-2, 0, 2):
+                for dy in (-2, 0, 2):
+                    if dx or dy:
+                        draw.text((tx + dx, ty + dy), texto_config["texto"], font=fonte, fill=cor_borda)
+        draw.text((tx, ty), texto_config["texto"], font=fonte, fill=texto_config["cor"])
+
+    return canvas_img
+
+
+def aplicar_template(caminho_video, caminho_template, zona, velocidade, brilho, contraste,
+                      saturacao, espelhar, texto_config, caminho_saida):
+    zw, zh, zx, zy = int(zona["w"]), int(zona["h"]), int(zona["x"]), int(zona["y"])
+
+    filtro = "[1:v]"
     if espelhar:
-        filtro_video += "hflip,"
-    filtro_video += f"setpts=PTS/{velocidade},"
-    filtro_video += f"eq=brightness={brilho}:contrast={contraste}:saturation={saturacao},"
-    filtro_video += f"scale={zw}:{zh}:force_original_aspect_ratio=increase,"
-    filtro_video += f"crop={zw}:{zh}[fit];"
-    filtro_video += f"[0:v][fit]overlay={zx}:{zy}[outv]"
+        filtro += "hflip,"
+    filtro += f"setpts=PTS/{velocidade},"
+    filtro += f"eq=brightness={brilho}:contrast={contraste}:saturation={saturacao},"
+    filtro += f"scale={zw}:{zh}:force_original_aspect_ratio=increase,"
+    filtro += f"crop={zw}:{zh}[fit];"
+    filtro += f"[0:v][fit]overlay={zx}:{zy}[base]"
+
+    rotulo_final = "[base]"
+
+    if texto_config and texto_config.get("habilitado") and texto_config.get("texto", "").strip() and os.path.exists(FONTE_PADRAO):
+        fontfile_ff = caminho_para_ffmpeg(FONTE_PADRAO)
+        texto_ff = escapar_texto_ffmpeg(texto_config["texto"])
+        cor_ff = "0x" + texto_config["cor"].lstrip("#")
+        tamanho = int(texto_config["tamanho"])
+        tx, ty = int(texto_config["x"]), int(texto_config["y"])
+
+        drawtext = (
+            f"drawtext=fontfile='{fontfile_ff}':text='{texto_ff}':"
+            f"fontsize={tamanho}:fontcolor={cor_ff}:x={tx}:y={ty}"
+        )
+        if texto_config.get("contorno"):
+            cor_borda_ff = "0x" + texto_config["cor_contorno"].lstrip("#")
+            drawtext += f":borderw=3:bordercolor={cor_borda_ff}"
+
+        filtro += f";[base]{drawtext}[comtexto]"
+        rotulo_final = "[comtexto]"
 
     audio_presente = tem_audio(caminho_video)
-
     comando = ["ffmpeg", "-y", "-i", caminho_template, "-i", caminho_video]
 
     if audio_presente:
-        filtro_completo = filtro_video + f";[1:a]atempo={velocidade}[outa]"
+        filtro_completo = filtro + f";[1:a]atempo={velocidade}[outa]"
         comando += [
             "-filter_complex", filtro_completo,
-            "-map", "[outv]", "-map", "[outa]",
+            "-map", rotulo_final, "-map", "[outa]",
             "-c:v", "libx264", "-c:a", "aac", "-shortest",
             caminho_saida,
         ]
     else:
         comando += [
-            "-filter_complex", filtro_video,
-            "-map", "[outv]",
+            "-filter_complex", filtro,
+            "-map", rotulo_final,
             "-c:v", "libx264", "-shortest",
             caminho_saida,
         ]
@@ -540,19 +614,28 @@ with aba_baixar:
 # ABA 2 — TEMPLATE & EDIÇÃO
 # ============================================================================
 with aba_template:
-    col_t_esquerda, col_t_direita = st.columns([1, 1], gap="large")
+    if not os.path.exists(FONTE_PADRAO):
+        st.warning(
+            "⚠️ Não encontrei o arquivo `Montserrat-ExtraBold.ttf` na mesma pasta do `app.py`. "
+            "O texto de destaque não vai funcionar até você colocar esse arquivo ali."
+        )
 
+    col_t_esquerda, col_t_direita = st.columns([1.15, 1], gap="large")
+
+    caminho_template_local = None
+    template_img = None
+    zona_detectada = None
+    caminho_primeiro_video = None
+
+    # ---------------- COLUNA ESQUERDA: template + vídeos ----------------
     with col_t_esquerda:
         with st.container(border=True):
-            st.markdown('<div class="card-title">🖼️ Seu template</div>', unsafe_allow_html=True)
+            st.markdown('<div class="card-title">🖼️ Template</div>', unsafe_allow_html=True)
             st.markdown(
-                '<div class="card-subtitle">Envie o PNG do seu template com a área verde '
-                '(green screen). A gente detecta a área automaticamente.</div>', unsafe_allow_html=True,
+                '<div class="card-subtitle">Envie o PNG do seu template com a área verde. '
+                'A área é detectada automaticamente.</div>', unsafe_allow_html=True,
             )
             template_arquivo = st.file_uploader("Template (PNG)", type=["png"], key="upload_template")
-
-            zona_detectada = None
-            caminho_template_local = None
 
             if template_arquivo is not None:
                 pasta_template = tempfile.mkdtemp()
@@ -560,23 +643,11 @@ with aba_template:
                 with open(caminho_template_local, "wb") as f:
                     f.write(template_arquivo.getbuffer())
 
+                template_img = Image.open(caminho_template_local).convert("RGB")
                 zona_detectada = detectar_zona_verde(caminho_template_local)
 
-                if zona_detectada:
-                    preview = gerar_preview_zona(caminho_template_local, zona_detectada)
-                    st.image(preview, caption=(
-                        f"Área detectada: {zona_detectada['w']}×{zona_detectada['h']}px "
-                        f"em x={zona_detectada['x']}, y={zona_detectada['y']}"
-                    ), use_container_width=True)
-
-                    with st.expander("Ajustar área manualmente"):
-                        st.caption("Só mexa aqui se a área detectada automaticamente não ficou certa.")
-                        zona_detectada["x"] = st.number_input("X (posição horizontal)", value=zona_detectada["x"], step=2)
-                        zona_detectada["y"] = st.number_input("Y (posição vertical)", value=zona_detectada["y"], step=2)
-                        zona_detectada["w"] = st.number_input("Largura", value=zona_detectada["w"], step=2)
-                        zona_detectada["h"] = st.number_input("Altura", value=zona_detectada["h"], step=2)
-                else:
-                    st.error("Não consegui detectar uma área verde nesse template. Verifique se o green screen está bem saturado (verde puro).")
+                if not zona_detectada:
+                    st.error("Não consegui detectar uma área verde nesse template.")
 
         st.markdown('<div style="margin-top:1rem;"></div>', unsafe_allow_html=True)
 
@@ -586,7 +657,29 @@ with aba_template:
                 "Vídeos", type=["mp4", "mov", "mkv", "avi", "webm"],
                 accept_multiple_files=True, label_visibility="collapsed", key="upload_videos_template",
             )
+            if videos_template:
+                pasta_preview = tempfile.mkdtemp()
+                caminho_primeiro_video = os.path.join(pasta_preview, videos_template[0].name)
+                with open(caminho_primeiro_video, "wb") as f:
+                    f.write(videos_template[0].getbuffer())
 
+        # placeholder reservado aqui — preenchido depois de ler as opções de texto
+        st.markdown('<div style="margin-top:1rem;"></div>', unsafe_allow_html=True)
+        with st.container(border=True):
+            st.markdown('<div class="card-title">🖱️ Ajuste visual</div>', unsafe_allow_html=True)
+            st.markdown(
+                '<div class="card-subtitle">Arraste e redimensione os retângulos direto '
+                'na prévia.</div>', unsafe_allow_html=True,
+            )
+            st.markdown(
+                '<div class="legend-row">'
+                '<span class="legend-item"><span class="legend-dot" style="background:#FF3B3B;"></span>vídeo</span>'
+                '<span class="legend-item"><span class="legend-dot" style="background:#22D3EE;"></span>texto</span>'
+                '</div>', unsafe_allow_html=True,
+            )
+            canvas_placeholder = st.empty()
+
+    # ---------------- COLUNA DIREITA: ajustes + texto ----------------
     with col_t_direita:
         with st.container(border=True):
             st.markdown('<div class="card-title">⚙️ Ajustes</div>', unsafe_allow_html=True)
@@ -594,7 +687,6 @@ with aba_template:
                 '<div class="card-subtitle">Pequenas variações ajudam a evitar detecção de '
                 'conteúdo duplicado.</div>', unsafe_allow_html=True,
             )
-
             velocidade = st.slider(
                 "Velocidade", min_value=1.00, max_value=1.50, value=1.02, step=0.01,
                 help="Você mencionou usar entre 1.01x e 1.03x — deixei 1.02x como padrão.",
@@ -603,17 +695,154 @@ with aba_template:
                 f"<div style='color:var(--grad-end); font-family: JetBrains Mono, monospace; font-size:0.85rem; margin-top:-0.6rem;'>{velocidade:.2f}x</div>",
                 unsafe_allow_html=True,
             )
-
             with st.expander("Cor e filtro", expanded=True):
                 brilho = st.slider("Brilho", -0.3, 0.3, 0.0, 0.01)
                 contraste = st.slider("Contraste", 0.5, 1.8, 1.05, 0.01)
                 saturacao = st.slider("Saturação", 0.0, 2.5, 1.1, 0.01)
-
             with st.expander("Extras (anti-duplicidade)"):
                 espelhar = st.checkbox("🪞 Espelhar vídeo (mirror horizontal)", value=False)
 
-            st.markdown('<div style="margin-top:0.8rem;"></div>', unsafe_allow_html=True)
-            aplicar = st.button("🎬  Aplicar Template")
+        st.markdown('<div style="margin-top:1rem;"></div>', unsafe_allow_html=True)
+
+        with st.container(border=True):
+            st.markdown('<div class="card-title">🔤 Texto de destaque</div>', unsafe_allow_html=True)
+            st.markdown(
+                '<div class="card-subtitle">Fonte Montserrat ExtraBold. A posição é ajustada '
+                'arrastando o retângulo azul na prévia ao lado.</div>', unsafe_allow_html=True,
+            )
+            texto_habilitado = st.checkbox("Adicionar texto de destaque", value=False)
+            texto_conteudo = st.text_input(
+                "Texto", placeholder="Ex: VOCÊ NÃO VAI ACREDITAR NISSO",
+                label_visibility="collapsed", disabled=not texto_habilitado,
+            )
+            col_tam, col_cor = st.columns(2)
+            with col_tam:
+                tamanho_fonte = st.slider("Tamanho", 20, 140, 64, 2, disabled=not texto_habilitado)
+            with col_cor:
+                cor_texto = st.color_picker("Cor", "#FFFFFF", disabled=not texto_habilitado)
+            contorno_ativo = st.checkbox("Contorno (outline)", value=True, disabled=not texto_habilitado)
+            cor_contorno = st.color_picker(
+                "Cor do contorno", "#000000", disabled=(not texto_habilitado or not contorno_ativo),
+            )
+
+        st.markdown('<div style="margin-top:1rem;"></div>', unsafe_allow_html=True)
+        aplicar = st.button("🎬  Aplicar Template")
+
+    # ---------------- CANVAS INTERATIVO (usa dados das duas colunas) ----------------
+    if zona_detectada and template_img is not None:
+        chave_template = template_arquivo.name if template_arquivo else "template"
+
+        # (re)inicializa as posições quando um novo template é enviado
+        if st.session_state.get("template_atual") != chave_template:
+            st.session_state["template_atual"] = chave_template
+            st.session_state["video_rect"] = dict(zona_detectada)
+            st.session_state["texto_rect"] = {
+                "x": zona_detectada["x"],
+                "y": max(zona_detectada["y"] - 130, 10),
+                "w": zona_detectada["w"],
+                "h": 100,
+            }
+
+        video_rect = st.session_state["video_rect"]
+        texto_rect = st.session_state["texto_rect"]
+
+        frame_preview = None
+        if caminho_primeiro_video:
+            chave_frame = caminho_primeiro_video
+            if st.session_state.get("frame_cache_key") != chave_frame:
+                st.session_state["frame_cache_img"] = extrair_primeiro_frame(caminho_primeiro_video)
+                st.session_state["frame_cache_key"] = chave_frame
+            frame_preview = st.session_state.get("frame_cache_img")
+
+        texto_config = {
+            "habilitado": texto_habilitado,
+            "texto": texto_conteudo,
+            "tamanho": tamanho_fonte,
+            "cor": cor_texto,
+            "contorno": contorno_ativo,
+            "cor_contorno": cor_contorno,
+            "x": texto_rect["x"],
+            "y": texto_rect["y"],
+        }
+
+        imagem_fundo = compor_preview(template_img, frame_preview, video_rect, texto_config)
+
+        LARGURA_CANVAS = 360
+        escala = LARGURA_CANVAS / template_img.width
+        altura_canvas = int(template_img.height * escala)
+        imagem_fundo_reduzida = imagem_fundo.resize((LARGURA_CANVAS, altura_canvas))
+
+        objetos_iniciais = {
+            "version": "4.4.0",
+            "objects": [
+                {
+                    "type": "rect",
+                    "left": video_rect["x"] * escala,
+                    "top": video_rect["y"] * escala,
+                    "width": video_rect["w"] * escala,
+                    "height": video_rect["h"] * escala,
+                    "fill": "rgba(255,59,59,0.12)",
+                    "stroke": "#FF3B3B",
+                    "strokeWidth": 2,
+                },
+                {
+                    "type": "rect",
+                    "left": texto_rect["x"] * escala,
+                    "top": texto_rect["y"] * escala,
+                    "width": texto_rect["w"] * escala,
+                    "height": texto_rect["h"] * escala,
+                    "fill": "rgba(34,211,238,0.12)",
+                    "stroke": "#22D3EE",
+                    "strokeWidth": 2,
+                },
+            ],
+        }
+
+        with canvas_placeholder.container():
+            resultado_canvas = st_canvas(
+                background_image=imagem_fundo_reduzida,
+                height=altura_canvas,
+                width=LARGURA_CANVAS,
+                drawing_mode="transform",
+                initial_drawing=objetos_iniciais,
+                update_streamlit=True,
+                key=f"canvas_{chave_template}",
+            )
+
+            if resultado_canvas.json_data is not None:
+                objetos = resultado_canvas.json_data.get("objects", [])
+                if len(objetos) >= 1:
+                    o = objetos[0]
+                    novo_w = max(int(o["width"] * o.get("scaleX", 1) / escala), 20)
+                    novo_h = max(int(o["height"] * o.get("scaleY", 1) / escala), 20)
+                    novo_w -= novo_w % 2
+                    novo_h -= novo_h % 2
+                    st.session_state["video_rect"] = {
+                        "x": max(int(o["left"] / escala), 0),
+                        "y": max(int(o["top"] / escala), 0),
+                        "w": novo_w,
+                        "h": novo_h,
+                    }
+                if len(objetos) >= 2:
+                    o = objetos[1]
+                    st.session_state["texto_rect"] = {
+                        "x": max(int(o["left"] / escala), 0),
+                        "y": max(int(o["top"] / escala), 0),
+                        "w": max(int(o["width"] * o.get("scaleX", 1) / escala), 20),
+                        "h": max(int(o["height"] * o.get("scaleY", 1) / escala), 20),
+                    }
+
+            with st.expander("Ajustar posição manualmente (fallback)"):
+                st.caption("Use só se o arraste não estiver funcionando direito no seu navegador.")
+                cva, cvb = st.columns(2)
+                with cva:
+                    st.session_state["video_rect"]["x"] = st.number_input("Vídeo — X", value=st.session_state["video_rect"]["x"], step=2, key="vx")
+                    st.session_state["video_rect"]["y"] = st.number_input("Vídeo — Y", value=st.session_state["video_rect"]["y"], step=2, key="vy")
+                    st.session_state["video_rect"]["w"] = st.number_input("Vídeo — Largura", value=st.session_state["video_rect"]["w"], step=2, key="vw")
+                    st.session_state["video_rect"]["h"] = st.number_input("Vídeo — Altura", value=st.session_state["video_rect"]["h"], step=2, key="vh")
+                with cvb:
+                    st.session_state["texto_rect"]["x"] = st.number_input("Texto — X", value=st.session_state["texto_rect"]["x"], step=2, key="tx")
+                    st.session_state["texto_rect"]["y"] = st.number_input("Texto — Y", value=st.session_state["texto_rect"]["y"], step=2, key="ty")
 
     # ---------------- Resultado: aplicação do template ----------------
     if aplicar:
@@ -622,6 +851,19 @@ with aba_template:
         elif not videos_template:
             st.error("Envie pelo menos um vídeo pra encaixar no template.")
         else:
+            video_rect_final = st.session_state.get("video_rect", zona_detectada)
+            texto_rect_final = st.session_state.get("texto_rect", {"x": zona_detectada["x"], "y": zona_detectada["y"]})
+            texto_config_final = {
+                "habilitado": texto_habilitado,
+                "texto": texto_conteudo,
+                "tamanho": tamanho_fonte,
+                "cor": cor_texto,
+                "contorno": contorno_ativo,
+                "cor_contorno": cor_contorno,
+                "x": texto_rect_final["x"],
+                "y": texto_rect_final["y"],
+            }
+
             st.markdown('<div class="section-label">Processando</div>', unsafe_allow_html=True)
             barra_t = st.progress(0)
             status_t = st.empty()
@@ -642,8 +884,9 @@ with aba_template:
                     caminho_saida = os.path.join(pasta_tmp3, nome_saida)
 
                     ok, erro = aplicar_template(
-                        caminho_video_local, caminho_template_local, zona_detectada,
-                        velocidade, brilho, contraste, saturacao, espelhar, caminho_saida,
+                        caminho_video_local, caminho_template_local, video_rect_final,
+                        velocidade, brilho, contraste, saturacao, espelhar,
+                        texto_config_final, caminho_saida,
                     )
 
                     if ok:
